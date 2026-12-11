@@ -1,0 +1,45 @@
+name: Verify Khintchine Certificates & Lean 4
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  verify-python-and-lean:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install pytest mpmath
+
+      - name: Install Lean 4.36.0 via elan
+        run: |
+          curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain leanprover/lean4:v4.36.0
+          echo "$HOME/.elan/bin" >> $GITHUB_PATH
+
+      - name: Compile standalone Lean 4.36.0 formalization & check axioms
+        run: |
+          lean --version
+          lean -DwarningAsError=true lean/GammaChaosKhintchine.lean | tee lean_axioms.log
+          ! grep -q "sorryAx" lean_axioms.log
+          ! grep -q "Classical.choice" lean_axioms.log
+          ! grep -q "Lean.ofReduceBool" lean_axioms.log
+
+      - name: Compile zero-libm C++17 Cert 4 binary & verify zero libm transcendentals
+        run: |
+          g++ -O3 -std=c++17 -frounding-math -fno-fast-math -fopenmp src/certify_exact_pcrit.cpp -o certify_exact_pcrit
+          ! nm -u certify_exact_pcrit | grep -E "exp|log|atan|sin|cos|pow|nextafter|ldexp|frexp"
+
+      - name: Run pytest verification suite (strict warnings-as-errors)
+        run: pytest -W error -v tests/test_verification.py
